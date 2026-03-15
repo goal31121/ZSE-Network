@@ -6,11 +6,11 @@ GPU-resident tensors.
 """
 
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional
 
 
-@dataclass
+@dataclass(slots=True)
 class AttentionMetadata:
     """Metadata for a batch of sequences, consumed by the attention kernel.
 
@@ -39,20 +39,37 @@ class AttentionMetadata:
     block_tables_gpu_ptr: int = 0
     seq_lengths_gpu_ptr: int = 0
 
+    # Cache packed bytes so repeated kernel uploads avoid re-serializing.
+    _packed_block_tables: Optional[bytes] = field(default=None, init=False, repr=False, compare=False)
+    _packed_seq_lengths: Optional[bytes] = field(default=None, init=False, repr=False, compare=False)
+
     def pack_block_tables(self) -> bytes:
         """Pack block_tables as flat int32 array for GPU upload.
 
         Layout: row-major [num_seqs, max_blocks_per_seq], padded with -1.
+        The packed buffer is cached so repeated uploads avoid extra work.
         """
-        parts = []
-        for row in self.block_tables:
-            padded = row + [-1] * (self.max_blocks_per_seq - len(row))
-            parts.append(struct.pack(f'<{self.max_blocks_per_seq}i', *padded))
-        return b''.join(parts)
+        if self._packed_block_tables is None:
+            if self.num_seqs == 0 or self.max_blocks_per_seq == 0:
+                self._packed_block_tables = b""
+            else:
+                buf = bytearray(self.num_seqs * self.max_blocks_per_seq * 4)
+                offset = 0
+                for row in self.block_tables:
+                    if len(row) > self.max_blocks_per_seq:
+                        raise ValueError("block table row exceeds max_blocks_per_seq")
+                    padded = list(row) + [-1] * (self.max_blocks_per_seq - len(row))
+                    for value in padded:
+                        struct.pack_into('<i', buf, offset, value)
+                        offset += 4
+                self._packed_block_tables = bytes(buf)
+        return self._packed_block_tables
 
     def pack_seq_lengths(self) -> bytes:
         """Pack seq_lengths as int32 array for GPU upload."""
-        return struct.pack(f'<{self.num_seqs}i', *self.seq_lengths)
+        if self._packed_seq_lengths is None:
+            self._packed_seq_lengths = struct.pack(f'<{self.num_seqs}i', *self.seq_lengths)
+        return self._packed_seq_lengths
 
     @property
     def block_tables_nbytes(self) -> int:
