@@ -13,7 +13,7 @@ from typing import Dict, List, Optional, Tuple, Callable
 from zse_engine.cache.block_pool import BlockPool, Block
 
 
-@dataclass
+@dataclass(slots=True)
 class SequenceEntry:
     """Tracks one sequence's KV cache blocks."""
     seq_id: int
@@ -21,6 +21,8 @@ class SequenceEntry:
     num_tokens: int = 0
     # Tracks which block indices have been evicted (holes)
     evicted_indices: set = field(default_factory=set)
+    _block_id_cache: Optional[List[int]] = field(default=None, init=False, repr=False, compare=False)
+    _block_id_cache_dirty: bool = field(default=True, init=False, repr=False, compare=False)
 
     @property
     def num_blocks(self) -> int:
@@ -29,6 +31,19 @@ class SequenceEntry:
     @property
     def num_live_blocks(self) -> int:
         return len(self.blocks) - len(self.evicted_indices)
+
+    def invalidate_block_id_cache(self) -> None:
+        self._block_id_cache_dirty = True
+        self._block_id_cache = None
+
+    def get_cached_block_ids(self) -> List[int]:
+        if self._block_id_cache_dirty or self._block_id_cache is None:
+            self._block_id_cache = [
+                -1 if i in self.evicted_indices else block.block_id
+                for i, block in enumerate(self.blocks)
+            ]
+            self._block_id_cache_dirty = False
+        return self._block_id_cache
 
 
 class PageTable:
@@ -110,6 +125,7 @@ class PageTable:
             last.num_tokens += 1
             entry.num_tokens += 1
 
+        entry.invalidate_block_id_cache()
         return new_block_ids
 
     def get_block_ids(self, seq_id: int) -> List[int]:
@@ -119,13 +135,8 @@ class PageTable:
         that those positions need recomputation.
         """
         entry = self._sequences[seq_id]
-        result = []
-        for i, b in enumerate(entry.blocks):
-            if i in entry.evicted_indices:
-                result.append(-1)
-            else:
-                result.append(b.block_id)
-        return result
+        cached = entry.get_cached_block_ids()
+        return cached.copy()
 
     def get_blocks(self, seq_id: int) -> List[Block]:
         """Get ordered list of live blocks (no evicted holes)."""
@@ -166,6 +177,7 @@ class PageTable:
             num_tokens=src.num_tokens,
             evicted_indices=set(src.evicted_indices),
         )
+        dst_entry.invalidate_block_id_cache()
 
         # Increment ref counts on all live shared blocks
         for i, block in enumerate(dst_entry.blocks):
@@ -192,6 +204,7 @@ class PageTable:
         tokens_in_block = block.num_tokens
         entry.evicted_indices.add(block_idx)
         entry.num_tokens -= tokens_in_block
+        entry.invalidate_block_id_cache()
 
         self._pool.free(block)
         return block

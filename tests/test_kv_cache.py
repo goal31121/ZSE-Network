@@ -182,6 +182,24 @@ def test_page_table_fork():
     print("  [PASS] page_table fork (COW)")
 
 
+def test_page_table_block_id_cache():
+    """Repeated block-id reads should reuse the cached layout."""
+    pool = BlockPool(
+        gpu_mem=None, total_bytes=1024 * 1024,
+        block_size_tokens=4, num_kv_heads=2, head_dim=64, num_layers=4,
+    )
+    pt = PageTable(pool)
+
+    pt.create_sequence(0)
+    pt.append_tokens(0, 6)
+
+    first = pt.get_block_ids(0)
+    second = pt.get_block_ids(0)
+    assert first == second
+    assert first is not second
+    assert pt._sequences[0].get_cached_block_ids() == first
+
+
 def test_page_table_evict_block():
     """Test token-level eviction (removing individual blocks)."""
     pool = BlockPool(
