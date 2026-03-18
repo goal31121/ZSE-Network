@@ -41,6 +41,10 @@ REDUCE_OPS = {
 }
 
 SIMD_WIDTH = 32  # Apple GPU SIMD width
+_SIMD_COMPONENTS = {0: "_zse_tid.x", 1: "_zse_tid.y", 2: "_zse_tid.z"}
+_BLOCK_COMPONENTS = {0: "_zse_bid.x", 1: "_zse_bid.y", 2: "_zse_bid.z"}
+_BLOCK_DIM_COMPONENTS = {0: "_zse_bdim.x", 1: "_zse_bdim.y", 2: "_zse_bdim.z"}
+_GRID_DIM_COMPONENTS = {0: "_zse_gdim.x", 1: "_zse_gdim.y", 2: "_zse_gdim.z"}
 
 
 class MetalCodegen(BaseCodegen):
@@ -111,20 +115,16 @@ class MetalCodegen(BaseCodegen):
         return super().generate(func)
 
     def _emit_thread_idx(self, axis: int) -> str:
-        components = {0: "_zse_tid.x", 1: "_zse_tid.y", 2: "_zse_tid.z"}
-        return components[axis]
+        return _SIMD_COMPONENTS[axis]
 
     def _emit_block_idx(self, axis: int) -> str:
-        components = {0: "_zse_bid.x", 1: "_zse_bid.y", 2: "_zse_bid.z"}
-        return components[axis]
+        return _BLOCK_COMPONENTS[axis]
 
     def _emit_block_dim(self, axis: int) -> str:
-        components = {0: "_zse_bdim.x", 1: "_zse_bdim.y", 2: "_zse_bdim.z"}
-        return components[axis]
+        return _BLOCK_DIM_COMPONENTS[axis]
 
     def _emit_grid_dim(self, axis: int) -> str:
-        components = {0: "_zse_gdim.x", 1: "_zse_gdim.y", 2: "_zse_gdim.z"}
-        return components[axis]
+        return _GRID_DIM_COMPONENTS[axis]
 
     def _emit_barrier(self) -> str:
         return "threadgroup_barrier(mem_flags::mem_threadgroup);"
@@ -135,7 +135,7 @@ class MetalCodegen(BaseCodegen):
         node.name = name
         dtype = DTYPE_MAP.get(node.dtype)
         metal_type = dtype.metal_type if dtype else "float"
-        size = " * ".join(str(s) for s in node.shape)
+        size = " * ".join(map(str, node.shape))
         return f"threadgroup {metal_type} {name}[{size}];"
 
     # --- Atomics ---
