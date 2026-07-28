@@ -494,6 +494,18 @@ def test_attention_metadata_packing():
     print("  [PASS] attention_metadata packing")
 
 
+def test_attention_metadata_packing_reuses_cached_bytes():
+    """Repeated packing should reuse the same packed buffer."""
+    meta = build_attention_metadata(
+        block_ids_per_seq=[[7, 8], [9]],
+        seq_lengths=[3, 1],
+        block_size=4,
+    )
+
+    assert meta.pack_block_tables() is meta.pack_block_tables()
+    assert meta.pack_seq_lengths() is meta.pack_seq_lengths()
+
+
 def test_auto_block_size():
     """Test adaptive block size selection including GQA."""
     config = _tiny_config()
